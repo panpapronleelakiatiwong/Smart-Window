@@ -1,0 +1,168 @@
+#include <WiFi.h>
+#include <WiFiClient.h>
+#include "DHT.h"
+#define TRIG_PIN 5
+#define ECHO_PIN 18
+#define BUTTON_PIN 4
+#define BUZZER_PIN 19
+#define LEDRED_PIN 23
+#define LEDGREEN_PIN 22
+#define LDR_PIN 34
+#define RAIN_PIN 25
+#define DHTPIN 4
+
+
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+
+/* Fill-in information from Blynk Device Info here */
+#define BLYNK_TEMPLATE_ID "TMPL6u6WEMG6n"
+#define BLYNK_TEMPLATE_NAME "Project2"
+#define BLYNK_AUTH_TOKEN "mi090im_R_AIgQJbjDM4sZnl90-2x7E2"
+
+
+// Debug blink
+#define BLYNK_PRINT Serial
+
+
+#include <BlynkSimpleEsp32.h>
+
+
+// WiFi.
+char ssid[] = "Palmmy";
+char pass[] = "gggggggg";
+
+
+BlynkTimer timer;
+
+
+// Variable
+int isAuto = 0;
+String status = "Closed";
+// sensor Variable
+float distance = 0.0;
+int lightValue = 0;
+int rainStatus = 1; // 1 = not rain, 0 = rain
+float temp = 0.0;
+// Auto Switch
+BLYNK_WRITE(V1) {
+  isAuto = param.asInt();
+}
+// Closed/Open Switch
+BLYNK_WRITE(V2) {
+int value = param.asInt();
+  if (isAuto == 1) {
+    // if on Auto mode,not allow to change
+    Blynk.virtualWrite(V2, status == "Open" ? 1 : 0);
+    return; // end method
+  }
+  // if Manual
+  if (value == 0) closeWindow();
+  else openWindow();
+}
+// After Connect will run
+BLYNK_CONNECTED() {
+  Serial.println("Connected to Blynk Server!");
+
+
+  Blynk.syncVirtual(V1, V2);
+}
+void UpdateSystem() {
+  // Read Sensor
+  distance = getDistance();
+  temp = dht.readTemperature();
+  lightValue = analogRead(LDR_PIN);
+  rainStatus = digitalRead(RAIN_PIN); // 1 = not rain, 0 = rain
+
+
+  // if Auto
+  if (isAuto == 1) {
+    // if dark, rainning and window open
+    if ((rainStatus == 0 || lightValue > 1000 ) && status == "Open") {
+      if (distance > 10){
+        closeWindow();
+      }else{
+        tone(BUZZER_PIN, 1000, 100);
+      }
+    }
+    // if sunny, not rainning
+    else if ((rainStatus == 1 && lightValue <= 1000) && status == "Closed") {
+      openWindow();
+    }
+  }
+
+
+  // Status
+  Serial.println("Mode: " + String(isAuto == 1 ? "Auto" : "Manual"));
+  Serial.println("Status: " + status);
+  Serial.println("Distance: " + String(distance));
+  Serial.println("Light Value: " + String(lightValue));
+  Serial.print("Rain Status: ");
+  Serial.println(rainStatus == 1 ? "Dry" : "Rain!");
+  Serial.println("Temperature: " + String(temp));
+  Serial.println("==============================");
+}
+// Open Window
+void openWindow() {
+  digitalWrite(LEDRED_PIN, 0);
+  digitalWrite(LEDGREEN_PIN, 1);
+  tone(BUZZER_PIN, 1000, 200);
+  status = "Open";
+  Blynk.virtualWrite(V0, "Windows: Open");
+  Blynk.virtualWrite(V2, 1);
+}
+// Closed Window
+void closeWindow() {
+  digitalWrite(LEDGREEN_PIN, 0);
+  digitalWrite(LEDRED_PIN, 1);
+  tone(BUZZER_PIN, 1000, 500);
+  status = "Closed";
+  Blynk.virtualWrite(V0, "Windows: Closed");
+  Blynk.virtualWrite(V2, 0);
+}
+void UploadData() {
+  Blynk.virtualWrite(V3, int(temp));
+  Blynk.virtualWrite(V4, String(rainStatus == 1 ? "Dry" : "Rain!"));
+}
+float getDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  long duration = pulseIn(ECHO_PIN, HIGH);
+  return duration * 0.034 / 2;
+}
+void checkConnection() {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("WiFi lost... Reconnecting...");
+    Serial.println("==============================");
+    WiFi.begin(ssid, pass);
+  } else if (!Blynk.connected()) {
+    Serial.println("Blynk lost... Reconnecting...");
+    Serial.println("==============================");
+    Blynk.connect();
+  }
+}
+void setup() {
+  Serial.begin(115200);
+  WiFi.begin(ssid, pass);
+  Blynk.config(BLYNK_AUTH_TOKEN);
+  timer.setInterval(2000L, UpdateSystem);
+  timer.setInterval(60000L, UploadData);
+  timer.setInterval(10000L, checkConnection);
+  // pin Setting
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(LEDRED_PIN, OUTPUT);
+  pinMode(LEDGREEN_PIN, OUTPUT);
+  pinMode(RAIN_PIN, INPUT);
+  dht.begin();
+}
+void loop() {
+  Blynk.run();
+  timer.run();
+}
